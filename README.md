@@ -32,24 +32,34 @@ npm run dev
 
 | Path | Role |
 | --- | --- |
+| `src/extract.ts` | unstructured text → records via Bedrock — the one **runtime** LLM slice, batched + cached |
 | `src/compiler.ts` | rule → `TransformSpec` via Bedrock, **cached** |
 | `src/executor.ts` | runs a spec over records — **no LLM, no rate limits** |
+| `src/load.ts` | durable sinks (JSONL, in-memory) behind one `Sink` interface |
+| `src/pipeline.ts` | chains Extract → Transform → Load |
 | `src/ui.ts` | data + intent → `UISpec` via Bedrock, cached |
+| `src/pool.ts` | bounded-concurrency map (keeps extraction under the Bedrock quota) |
 | `src/bedrock.ts` | the only Bedrock client (Mantle, `anthropic.`-prefixed IDs) |
-| `src/cache.ts` | content-addressed disk cache of compiled specs |
-| `src/server.ts` | stdlib HTTP: `/api/compile`, `/api/run`, `/api/view` |
+| `src/cache.ts` | content-addressed disk cache of specs and extractions |
+| `src/server.ts` | stdlib HTTP surface (see below) |
 | `web/index.html` | generative-UI renderer (fixed component registry) |
+
+Run the full E→T→L path from unstructured text with `npm run demo:extract`.
 
 ## HTTP API
 
 ```
-POST /api/compile  { rule, sample }   -> TransformSpec
-POST /api/run      { rule, rows }     -> { spec, rows: transformed }
-POST /api/view     { intent, rows }   -> UISpec
+POST /api/compile   { rule, sample }              -> TransformSpec
+POST /api/run       { rule, rows }                -> { spec, rows: transformed }
+POST /api/extract   { chunks, target }            -> { rows }
+POST /api/pipeline  { chunks?|rows?, extract?, rule, loadPath? }
+                                                  -> { spec, extracted, loaded, rows }
+POST /api/view      { intent, rows }              -> UISpec
 ```
 
 ## Configuration
 
 `AWS_REGION`, `BEDROCK_AUTHOR_MODEL` (default `anthropic.claude-opus-4-8`),
-`BEDROCK_EXTRACT_MODEL` (default `anthropic.claude-haiku-4-5`), `SPEC_CACHE_DIR`,
-`PORT`. See ARCHITECTURE.md.
+`BEDROCK_EXTRACT_MODEL` (default `anthropic.claude-haiku-4-5`),
+`BEDROCK_MAX_CONCURRENCY` (default `4`), `SPEC_CACHE_DIR`, `PORT`.
+See ARCHITECTURE.md.

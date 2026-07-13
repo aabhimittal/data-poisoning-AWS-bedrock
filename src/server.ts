@@ -14,6 +14,9 @@ import { dirname, join } from "node:path";
 
 import { compileRule } from "./compiler.js";
 import { transformBatch } from "./executor.js";
+import { extractRecords } from "./extract.js";
+import { jsonlSink, memorySink } from "./load.js";
+import { runPipeline } from "./pipeline.js";
 import { buildView } from "./ui.js";
 import { Json } from "./types.js";
 
@@ -80,6 +83,32 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const rows = (body.rows ?? []) as Json[];
     const spec = await buildView(String(body.intent ?? "Summarize this data"), rows);
     json(res, 200, spec);
+    return;
+  }
+
+  if (url === "/api/extract") {
+    const chunks = (body.chunks ?? []) as string[];
+    const rows = await extractRecords(chunks, body.target);
+    json(res, 200, { rows });
+    return;
+  }
+
+  if (url === "/api/pipeline") {
+    // Full E→T→L. Load to a JSONL file when `loadPath` is given, else in memory.
+    const sink = body.loadPath ? jsonlSink(String(body.loadPath)) : memorySink();
+    const result = await runPipeline({
+      rows: body.rows,
+      chunks: body.chunks,
+      extract: body.extract,
+      rule: String(body.rule ?? ""),
+      sink,
+    });
+    json(res, 200, {
+      spec: result.spec,
+      extracted: result.extracted,
+      loaded: result.loaded,
+      rows: result.rows,
+    });
     return;
   }
 

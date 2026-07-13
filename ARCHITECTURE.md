@@ -25,21 +25,44 @@ back") fails on exactly the axes that matter for backend ETL:
 ## Data flow
 
 ```
- Natural-language rule ─┐
-                        ▼
-              compiler.ts ──(Bedrock, once)──► TransformSpec  ──► cache.ts (disk, hashed)
-                        │
-                        ▼
-   Records ────► executor.ts (deterministic, no LLM) ────► transformed records
-                        │
-                        ▼
-                 ui.ts ──(Bedrock, once)──► UISpec ──► cache.ts
-                        │
-                        ▼
-      web/index.html renderer (fixed component registry) ──► page
+ Unstructured text ─► extract.ts ──(Bedrock Haiku, batched+capped+cached)──► records
+                                                                               │
+ Natural-language rule ─┐                                                      │
+                        ▼                                                       ▼
+              compiler.ts ──(Bedrock, once)──► TransformSpec ──► cache.ts    records
+                        │                                                       │
+                        └───────────────► executor.ts (deterministic) ◄────────┘
+                                                │
+                                                ▼
+                                        transformed records
+                                          │              │
+                                          ▼              ▼
+                                  load.ts (Sink)    ui.ts ──(Bedrock, once)──► UISpec
+                                  JSONL / …              │
+                                                         ▼
+                                      web/index.html renderer (fixed registry) ──► page
 ```
 
+`pipeline.ts` chains Extract → Transform → Load in one call. Extract is optional:
+hand it structured `rows` and only Transform + Load run — no runtime LLM at all.
+
 ## Components
+
+- **`src/extract.ts`** — the fuzzy runtime slice: pulls structured records out of
+  unstructured text where no static rule could exist. This is the *one* place the
+  LLM runs per-record, and it's disciplined — the cheap model (Haiku), concurrency
+  capped below the Bedrock quota via `pool.ts`, and every chunk cached by content
+  hash so re-runs are free and extraction is idempotent.
+
+- **`src/load.ts`** — the "L": a tiny `Sink` interface with JSONL and in-memory
+  implementations. A real datastore (Postgres, DynamoDB, S3, a warehouse) drops in
+  behind the same interface.
+
+- **`src/pipeline.ts`** — chains Extract → Transform → Load. Extract is skipped
+  when you pass structured `rows`, so the common path has zero runtime LLM calls.
+
+- **`src/pool.ts`** — bounded-concurrency `mapPool`; the quota guard around the
+  runtime extraction calls.
 
 - **`src/types.ts`** — two small, closed DSLs. `TransformSpec` is a list of
   named fields, each a pure `Expr` over the input record. `UISpec` is a tree of
@@ -84,13 +107,15 @@ Two tiers, both represented here:
    the fixed registry renders it. Novel and safe: the model can only choose from
    your components. Same caching discipline as the backend.
 
-## The genuinely-fuzzy slice
+## The genuinely-fuzzy slice (implemented in `extract.ts`)
 
 Keep the LLM at runtime only where no static rule exists — extracting structure
-from messy, unstructured input. When you need it, batch it and use the cheap
-model (`BEDROCK_EXTRACT_MODEL`, default `anthropic.claude-haiku-4-5`) with
-concurrency capped below your Bedrock quota. A deterministic rule like
-"multiply A by 1.2" should never touch an LLM at runtime.
+from messy, unstructured input. `extract.ts` does exactly this: the cheap model
+(`BEDROCK_EXTRACT_MODEL`, default `anthropic.claude-haiku-4-5`), concurrency
+capped below your Bedrock quota (`BEDROCK_MAX_CONCURRENCY`), and each chunk
+cached by content hash. A deterministic rule like "multiply A by 1.2" should
+never touch an LLM at runtime — hand structured rows straight to the Transform
+stage and Extract is skipped entirely.
 
 ## Configuration
 
@@ -98,8 +123,9 @@ concurrency capped below your Bedrock quota. A deterministic rule like
 | --- | --- | --- |
 | `AWS_REGION` | `us-east-1` | Bedrock region |
 | `BEDROCK_AUTHOR_MODEL` | `anthropic.claude-opus-4-8` | rule/UI authoring |
-| `BEDROCK_EXTRACT_MODEL` | `anthropic.claude-haiku-4-5` | fuzzy extraction fallback |
-| `SPEC_CACHE_DIR` | `.cache` | compiled-spec cache location |
+| `BEDROCK_EXTRACT_MODEL` | `anthropic.claude-haiku-4-5` | fuzzy extraction (runtime slice) |
+| `BEDROCK_MAX_CONCURRENCY` | `4` | max in-flight extraction calls |
+| `SPEC_CACHE_DIR` | `.cache` | spec + extraction cache location |
 | `PORT` | `3000` | HTTP server port |
 
 AWS credentials are resolved from the standard environment chain; the account
