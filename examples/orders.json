@@ -1,0 +1,7 @@
+[
+  { "id": "1001", "customer": "  ada lovelace ", "country": "gb", "qty": "3", "unit_price": "12.50", "status": "shipped" },
+  { "id": "1002", "customer": "alan turing", "country": "gb", "qty": "1", "unit_price": "40.00", "status": "pending" },
+  { "id": "1003", "customer": "grace hopper", "country": "us", "qty": "5", "unit_price": "7.20", "status": "shipped" },
+  { "id": "1004", "customer": " katherine johnson", "country": "us", "qty": "2", "unit_price": "19.99", "status": "cancelled" },
+  { "id": "1005", "customer": "edsger dijkstra", "country": "nl", "qty": "4", "unit_price": "15.00", "status": "shipped" }
+]
