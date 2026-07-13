@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bedrock LLM ETL</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #ffffff; --fg: #14181f; --muted: #667085;
+        --card: #f7f8fa; --line: #e3e6eb;
+        --accent: #2f6fed; --good: #1a7f4b; --bad: #b42318;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0f1216; --fg: #e6e9ef; --muted: #9aa4b2;
+          --card: #171b21; --line: #262b33;
+          --accent: #6b9bff; --good: #46c98a; --bad: #f2776a;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; background: var(--bg); color: var(--fg);
+        font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      }
+      main { max-width: 960px; margin: 0 auto; padding: 24px 20px 64px; }
+      h1 { font-size: 20px; margin: 0 0 4px; }
+      p.sub { color: var(--muted); margin: 0 0 24px; }
+      label { display: block; font-weight: 600; margin: 16px 0 6px; font-size: 13px; }
+      textarea, input {
+        width: 100%; background: var(--card); color: var(--fg);
+        border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+        font: inherit; resize: vertical;
+      }
+      textarea { min-height: 90px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+      button {
+        margin-top: 16px; background: var(--accent); color: #fff; border: 0;
+        border-radius: 8px; padding: 10px 18px; font: inherit; font-weight: 600; cursor: pointer;
+      }
+      button:disabled { opacity: 0.6; cursor: default; }
+      .err { color: var(--bad); margin-top: 12px; white-space: pre-wrap; }
+      #view { margin-top: 28px; }
+      .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+      .stack > * + * { margin-top: 12px; }
+      .row { display: flex; flex-wrap: wrap; gap: 12px; }
+      .row > * { flex: 1 1 160px; }
+      .stat .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+      .stat .value { font-size: 26px; font-weight: 700; margin-top: 2px; }
+      .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--line); }
+      .badge.good { background: color-mix(in srgb, var(--good) 22%, transparent); color: var(--good); }
+      .badge.bad { background: color-mix(in srgb, var(--bad) 22%, transparent); color: var(--bad); }
+      .tablewrap { overflow-x: auto; }
+      table { border-collapse: collapse; width: 100%; font-size: 14px; }
+      th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+      th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Bedrock LLM ETL</h1>
+      <p class="sub">
+        The LLM compiles your rule into a transform spec (once), deterministic code
+        runs it over every row, and the LLM lays out the result as a UI spec that
+        this page renders from a fixed component set.
+      </p>
+
+      <label for="rule">Manipulation rule (natural language)</label>
+      <textarea id="rule">Trim and title-case the customer name into `name`. Uppercase country into `country`. Compute `total` = qty * unit_price rounded to 2 decimals. Map status to `state` where shipped->Complete, pending->In progress, cancelled->Void. Keep id.</textarea>
+
+      <label for="intent">View intent</label>
+      <input id="intent" value="Show a summary dashboard of these orders" />
+
+      <label for="rows">Input rows (JSON array)</label>
+      <textarea id="rows">[
+  { "id": "1001", "customer": "  ada lovelace ", "country": "gb", "qty": "3", "unit_price": "12.50", "status": "shipped" },
+  { "id": "1002", "customer": "alan turing", "country": "gb", "qty": "1", "unit_price": "40.00", "status": "pending" },
+  { "id": "1003", "customer": "grace hopper", "country": "us", "qty": "5", "unit_price": "7.20", "status": "shipped" }
+]</textarea>
+
+      <button id="go">Run pipeline</button>
+      <div id="err" class="err"></div>
+      <div id="view"></div>
+    </main>
+
+    <script type="module">
+      // Deterministic renderer: maps a UINode to DOM. The model can only emit
+      // these node types, so there is no path to inject arbitrary markup.
+      const el = (tag, cls) => {
+        const n = document.createElement(tag);
+        if (cls) n.className = cls;
+        return n;
+      };
+
+      function render(node) {
+        switch (node.type) {
+          case "stack": {
+            const n = el("div", "stack");
+            (node.children ?? []).forEach((c) => n.append(render(c)));
+            return n;
+          }
+          case "row": {
+            const n = el("div", "row");
+            (node.children ?? []).forEach((c) => n.append(render(c)));
+            return n;
+          }
+          case "heading": {
+            const n = el("h" + Math.min(3, Math.max(1, node.level ?? 2)));
+            n.textContent = node.text ?? "";
+            return n;
+          }
+          case "text": {
+            const n = el("p");
+            n.textContent = node.text ?? "";
+            return n;
+          }
+          case "stat": {
+            const n = el("div", "card stat");
+            const l = el("div", "label");
+            l.textContent = node.label ?? "";
+            const v = el("div", "value");
+            v.textContent = node.value ?? "";
+            n.append(l, v);
+            return n;
+          }
+          case "badge": {
+            const n = el("span", "badge " + (node.tone === "good" || node.tone === "bad" ? node.tone : ""));
+            n.textContent = node.text ?? "";
+            return n;
+          }
+          case "table": {
+            const wrap = el("div", "card tablewrap");
+            const t = el("table");
+            const thead = el("thead");
+            const htr = el("tr");
+            (node.columns ?? []).forEach((c) => {
+              const th = el("th");
+              th.textContent = c;
+              htr.append(th);
+            });
+            thead.append(htr);
+            const tbody = el("tbody");
+            (node.rows ?? []).forEach((r) => {
+              const tr = el("tr");
+              r.forEach((cell) => {
+                const td = el("td");
+                td.textContent = String(cell);
+                tr.append(td);
+              });
+              tbody.append(tr);
+            });
+            t.append(thead, tbody);
+            wrap.append(t);
+            return wrap;
+          }
+          default: {
+            const n = el("p");
+            n.textContent = "[unknown node]";
+            return n;
+          }
+        }
+      }
+
+      const $ = (id) => document.getElementById(id);
+      const errEl = $("err");
+      const viewEl = $("view");
+
+      async function post(path, body) {
+        const res = await fetch(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) throw new Error((await res.json()).error ?? res.statusText);
+        return res.json();
+      }
+
+      $("go").addEventListener("click", async () => {
+        errEl.textContent = "";
+        viewEl.innerHTML = "";
+        const btn = $("go");
+        btn.disabled = true;
+        btn.textContent = "Working…";
+        try {
+          const rows = JSON.parse($("rows").value);
+          // 1. Compile + run the rule (deterministic execution server-side).
+          const { rows: out } = await post("/api/run", { rule: $("rule").value, rows });
+          // 2. Ask Bedrock to lay out the result as a UI spec.
+          const spec = await post("/api/view", { intent: $("intent").value, rows: out });
+          viewEl.append(render(spec.root));
+        } catch (e) {
+          errEl.textContent = e.message;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Run pipeline";
+        }
+      });
+    </script>
+  </body>
+</html>
