@@ -1,0 +1,20 @@
+{
+  "description": "The fixed UI component registry. Each entry is a UINode type the renderer must handle. Bedrock authors a renderer module from this at design time (src/gen-components.ts); the result is checked in as web/renderer.gen.js — no runtime LLM calls.",
+  "cssClasses": {
+    "stack": "vertical layout: <div class=\"stack\">",
+    "row": "horizontal layout: <div class=\"row\">",
+    "card": "elevated container: class=\"card\"",
+    "stat": "KPI tile: <div class=\"card stat\"><div class=\"label\">..</div><div class=\"value\">..</div></div>",
+    "badge": "pill: <span class=\"badge good|bad\">",
+    "table": "<div class=\"card tablewrap\"><table>..</table></div>"
+  },
+  "nodes": [
+    { "type": "stack", "props": { "children": "UINode[]" }, "example": { "type": "stack", "children": [{ "type": "text", "text": "hello" }] } },
+    { "type": "row", "props": { "children": "UINode[]" }, "example": { "type": "row", "children": [{ "type": "stat", "label": "Rows", "value": "5" }] } },
+    { "type": "heading", "props": { "text": "string", "level": "1|2|3" }, "example": { "type": "heading", "text": "Orders", "level": 2 } },
+    { "type": "text", "props": { "text": "string" }, "example": { "type": "text", "text": "A paragraph." } },
+    { "type": "stat", "props": { "label": "string", "value": "string" }, "example": { "type": "stat", "label": "Total", "value": "$94.69" } },
+    { "type": "badge", "props": { "text": "string", "tone": "neutral|good|bad" }, "example": { "type": "badge", "text": "Complete", "tone": "good" } },
+    { "type": "table", "props": { "columns": "string[]", "rows": "(string|number)[][]" }, "example": { "type": "table", "columns": ["id", "total"], "rows": [["1001", 37.5]] } }
+  ]
+}

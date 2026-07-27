@@ -5,9 +5,11 @@
   "type": "module",
   "description": "LLM-compiled ETL and generative UI on Amazon Bedrock (Claude) — the LLM authors the transform at design time, deterministic code runs it at scale.",
   "scripts": {
-    "dev": "tsx src/server.ts",
+    "dev": "NODE_OPTIONS=--experimental-sqlite tsx src/server.ts",
     "demo": "tsx src/demo.ts",
     "demo:extract": "tsx src/demo-extract.ts",
+    "demo:sqlite": "NODE_OPTIONS=--experimental-sqlite tsx src/demo-sqlite.ts",
+    "gen:components": "tsx src/gen-components.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

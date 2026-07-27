@@ -32,29 +32,39 @@ npm run dev
 
 | Path | Role |
 | --- | --- |
+| `src/infer-schema.ts` | text sample → extraction schema via Bedrock (design-time, cached) |
 | `src/extract.ts` | unstructured text → records via Bedrock — the one **runtime** LLM slice, batched + cached |
 | `src/compiler.ts` | rule → `TransformSpec` via Bedrock, **cached** |
 | `src/executor.ts` | runs a spec over records — **no LLM, no rate limits** |
-| `src/load.ts` | durable sinks (JSONL, in-memory) behind one `Sink` interface |
-| `src/pipeline.ts` | chains Extract → Transform → Load |
+| `src/load.ts` | in-memory + JSONL sinks behind one `Sink` interface |
+| `src/sinks/sqlite.ts` | real database sink on built-in `node:sqlite` (upsert by key) |
+| `src/pipeline.ts` | chains Extract → Transform → Load (schema inference optional) |
 | `src/ui.ts` | data + intent → `UISpec` via Bedrock, cached |
+| `src/gen-components.ts` | **design-time**: Bedrock authors the renderer, validated + checked in |
 | `src/pool.ts` | bounded-concurrency map (keeps extraction under the Bedrock quota) |
 | `src/bedrock.ts` | the only Bedrock client (Mantle, `anthropic.`-prefixed IDs) |
-| `src/cache.ts` | content-addressed disk cache of specs and extractions |
+| `src/cache.ts` | content-addressed disk cache of specs, schemas, extractions |
 | `src/server.ts` | stdlib HTTP surface (see below) |
-| `web/index.html` | generative-UI renderer (fixed component registry) |
+| `web/renderer.js` | the fixed-registry renderer (hand-written baseline) |
+| `web/components.manifest.json` | node-type registry the generator reads |
+| `web/index.html` | generative-UI page |
 
-Run the full E→T→L path from unstructured text with `npm run demo:extract`.
+Demos: `npm run demo` (structured), `npm run demo:extract` (unstructured →
+JSONL), `npm run demo:sqlite` (→ SQLite, queried back), `npm run gen:components`
+(Bedrock authors `web/renderer.gen.js`, zero runtime UI calls).
 
 ## HTTP API
 
 ```
-POST /api/compile   { rule, sample }              -> TransformSpec
-POST /api/run       { rule, rows }                -> { spec, rows: transformed }
-POST /api/extract   { chunks, target }            -> { rows }
-POST /api/pipeline  { chunks?|rows?, extract?, rule, loadPath? }
-                                                  -> { spec, extracted, loaded, rows }
-POST /api/view      { intent, rows }              -> UISpec
+POST /api/compile       { rule, sample }              -> TransformSpec
+POST /api/run           { rule, rows }                -> { spec, rows: transformed }
+POST /api/infer-schema  { sample }                    -> ExtractTarget
+POST /api/extract       { chunks, target? }           -> { target, rows }   (target inferred if omitted)
+POST /api/pipeline      { chunks?|rows?, extract?, inferExtract?, rule,
+                          loadPath? | sqlite:{path,table?,key?} }
+                        -> { spec, extractTarget?, extracted, loaded, rows }
+POST /api/view          { intent, rows }              -> UISpec
+GET  /  /renderer.js                                  -> generative-UI page + renderer
 ```
 
 ## Configuration
@@ -62,4 +72,5 @@ POST /api/view      { intent, rows }              -> UISpec
 `AWS_REGION`, `BEDROCK_AUTHOR_MODEL` (default `anthropic.claude-opus-4-8`),
 `BEDROCK_EXTRACT_MODEL` (default `anthropic.claude-haiku-4-5`),
 `BEDROCK_MAX_CONCURRENCY` (default `4`), `SPEC_CACHE_DIR`, `PORT`.
-See ARCHITECTURE.md.
+The SQLite sink needs Node ≥ 22.5 with `--experimental-sqlite` (the `dev` and
+`demo:sqlite` scripts set it). See ARCHITECTURE.md.

@@ -53,6 +53,57 @@ export function extractJson(text: string): unknown {
   throw new Error("unbalanced JSON in model output");
 }
 
+/** Strip a leading ```lang fence / trailing ``` from a code block, if present. */
+export function stripFences(text: string): string {
+  const m = text.match(/```(?:[\w-]+)?\s*\n([\s\S]*?)```/);
+  return (m ? m[1]! : text).trim();
+}
+
+interface GenerateTextOptions {
+  model: string;
+  system: string;
+  user: string;
+  /** Runs on the fence-stripped text; throw to trigger one repair retry. */
+  validate: (code: string) => void | Promise<void>;
+  maxTokens?: number;
+  think?: boolean;
+}
+
+/**
+ * Ask Bedrock for a block of text/code (not JSON), fence-stripped and validated,
+ * with one repair round-trip. Used by the design-time component generator.
+ */
+export async function generateText(opts: GenerateTextOptions): Promise<string> {
+  const c = getClient();
+  const messages: { role: "user" | "assistant"; content: string }[] = [
+    { role: "user", content: opts.user },
+  ];
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await c.messages.create({
+      model: opts.model,
+      max_tokens: opts.maxTokens ?? 4096,
+      system: opts.system,
+      ...(opts.think ? { thinking: { type: "adaptive" } } : {}),
+      messages,
+    });
+    const raw = res.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+    const code = stripFences(raw);
+    try {
+      await opts.validate(code);
+      return code;
+    } catch (err) {
+      if (attempt === 1) throw err;
+      messages.push({ role: "assistant", content: raw });
+      messages.push({
+        role: "user",
+        content: `That was invalid: ${(err as Error).message}. Return ONLY corrected code.`,
+      });
+    }
+  }
+  throw new Error("unreachable");
+}
+
 interface GenerateJsonOptions {
   model: string;
   system: string;
