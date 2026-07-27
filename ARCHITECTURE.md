@@ -48,6 +48,24 @@ hand it structured `rows` and only Transform + Load run — no runtime LLM at al
 
 ## Components
 
+- **`src/infer-schema.ts`** — design-time schema inference: Bedrock proposes the
+  extraction field list from a text sample, so you don't hand-write the target for
+  every new source. Cached per source shape; the inferred target then drives the
+  runtime extractor. In the pipeline, set `inferExtract` and omit `extract`.
+
+- **`src/sinks/sqlite.ts`** — a real database Load target on Node's built-in
+  `node:sqlite` (no external dep, no native build). Derives its columns from the
+  row shape and upserts by `key`. Drops in behind the same `Sink` interface as
+  JSONL/in-memory — the pipeline is unchanged. Needs `--experimental-sqlite`.
+
+- **`src/gen-components.ts`** — design-time frontend generation. Bedrock authors
+  the renderer module from `web/components.manifest.json`; a validation gate
+  requires it to parse, export `render()`, and draw every example node (under a
+  tiny DOM stub) before it's written to `web/renderer.gen.js`. The shipped app
+  then renders with **zero** runtime LLM calls — the "generate components once,
+  ship them" tier of using Bedrock for frontend work. Complements the runtime
+  generative-UI tier (`ui.ts`).
+
 - **`src/extract.ts`** — the fuzzy runtime slice: pulls structured records out of
   unstructured text where no static rule could exist. This is the *one* place the
   LLM runs per-record, and it's disciplined — the cheap model (Haiku), concurrency
@@ -100,9 +118,10 @@ hand it structured `rows` and only Transform + Load run — no runtime LLM at al
 
 Two tiers, both represented here:
 
-1. **Design-time generation** — you can generate the renderer components with
-   Bedrock and check them in. Zero runtime LLM calls, fully cacheable. (The
-   `web/index.html` renderer is the hand-written equivalent.)
+1. **Design-time generation** (`gen-components.ts`) — Bedrock authors the
+   renderer from the component manifest; it's validated and checked in as
+   `web/renderer.gen.js`. Zero runtime LLM calls. `web/renderer.js` is the
+   hand-written baseline it replaces.
 2. **Runtime generative UI** — the LLM returns a `UISpec` (JSON), not HTML, and
    the fixed registry renders it. Novel and safe: the model can only choose from
    your components. Same caching discipline as the backend.

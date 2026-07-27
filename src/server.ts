@@ -15,13 +15,16 @@ import { dirname, join } from "node:path";
 import { compileRule } from "./compiler.js";
 import { transformBatch } from "./executor.js";
 import { extractRecords } from "./extract.js";
-import { jsonlSink, memorySink } from "./load.js";
+import { inferSchema } from "./infer-schema.js";
+import { jsonlSink, memorySink, Sink } from "./load.js";
 import { runPipeline } from "./pipeline.js";
+import { sqliteSink } from "./sinks/sqlite.js";
 import { buildView } from "./ui.js";
 import { Json } from "./types.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const INDEX_HTML = join(HERE, "..", "web", "index.html");
+const WEB_DIR = join(HERE, "..", "web");
+const INDEX_HTML = join(WEB_DIR, "index.html");
 
 function readBody(req: IncomingMessage): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -58,6 +61,18 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return;
   }
 
+  // Serve the renderer module(s) — plain .js files under web/, no traversal.
+  if (req.method === "GET" && /^\/[\w.-]+\.js$/.test(url)) {
+    try {
+      const js = readFileSync(join(WEB_DIR, url.slice(1)));
+      res.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      res.end(js);
+    } catch {
+      json(res, 404, { error: "not found" });
+    }
+    return;
+  }
+
   if (req.method !== "POST") {
     json(res, 404, { error: "not found" });
     return;
@@ -88,23 +103,43 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 
   if (url === "/api/extract") {
     const chunks = (body.chunks ?? []) as string[];
-    const rows = await extractRecords(chunks, body.target);
-    json(res, 200, { rows });
+    // Infer the schema from a sample when no target is supplied.
+    const target = body.target ?? (await inferSchema(chunks));
+    const rows = await extractRecords(chunks, target);
+    json(res, 200, { target, rows });
+    return;
+  }
+
+  if (url === "/api/infer-schema") {
+    const target = await inferSchema(body.sample ?? body.chunks ?? "");
+    json(res, 200, target);
     return;
   }
 
   if (url === "/api/pipeline") {
-    // Full E→T→L. Load to a JSONL file when `loadPath` is given, else in memory.
-    const sink = body.loadPath ? jsonlSink(String(body.loadPath)) : memorySink();
+    // Full E→T→L. Choose a load sink: sqlite, jsonl file, or in-memory.
+    let sink: Sink;
+    if (body.sqlite) {
+      sink = sqliteSink(String(body.sqlite.path), {
+        table: body.sqlite.table,
+        key: body.sqlite.key,
+      });
+    } else if (body.loadPath) {
+      sink = jsonlSink(String(body.loadPath));
+    } else {
+      sink = memorySink();
+    }
     const result = await runPipeline({
       rows: body.rows,
       chunks: body.chunks,
       extract: body.extract,
+      inferExtract: body.inferExtract === true,
       rule: String(body.rule ?? ""),
       sink,
     });
     json(res, 200, {
       spec: result.spec,
+      extractTarget: result.extractTarget,
       extracted: result.extracted,
       loaded: result.loaded,
       rows: result.rows,

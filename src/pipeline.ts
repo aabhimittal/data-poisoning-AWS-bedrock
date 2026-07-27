@@ -6,6 +6,7 @@
 import { compileRule } from "./compiler.js";
 import { transformBatch } from "./executor.js";
 import { ExtractTarget, extractRecords } from "./extract.js";
+import { inferSchema } from "./infer-schema.js";
 import { loadAll, Sink } from "./load.js";
 import { Json, TransformSpec } from "./types.js";
 
@@ -14,8 +15,10 @@ export interface PipelineInput {
   rows?: Json[];
   /** Unstructured text chunks to Extract into records first. */
   chunks?: string[];
-  /** Schema to pull out of `chunks` (required when `chunks` is given). */
+  /** Schema to pull out of `chunks`. Omit + set `inferExtract` to auto-infer. */
   extract?: ExtractTarget;
+  /** When `chunks` is given without `extract`, infer the schema via Bedrock. */
+  inferExtract?: boolean;
   /** Natural-language manipulation rule for the Transform stage. */
   rule: string;
   /** Where transformed records land. */
@@ -24,6 +27,8 @@ export interface PipelineInput {
 
 export interface PipelineResult {
   spec: TransformSpec;
+  /** The extraction target used (inferred or supplied), when Extract ran. */
+  extractTarget?: ExtractTarget;
   extracted: number;
   loaded: number;
   rows: Json[];
@@ -32,9 +37,17 @@ export interface PipelineResult {
 export async function runPipeline(input: PipelineInput): Promise<PipelineResult> {
   // E — fuzzy, runtime, batched (only if we were handed raw text).
   let rows: Json[];
+  let extractTarget: ExtractTarget | undefined;
   if (input.chunks) {
-    if (!input.extract) throw new Error("`extract` target required when `chunks` given");
-    rows = await extractRecords(input.chunks, input.extract);
+    extractTarget = input.extract;
+    if (!extractTarget) {
+      if (!input.inferExtract) {
+        throw new Error("`extract` target required (or set `inferExtract`) when `chunks` given");
+      }
+      // Design-time schema inference (cached), then runtime extraction.
+      extractTarget = await inferSchema(input.chunks);
+    }
+    rows = await extractRecords(input.chunks, extractTarget);
   } else {
     rows = input.rows ?? [];
   }
@@ -47,5 +60,5 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineResult>
   // L — durable sink.
   const loaded = await loadAll(input.sink, out);
 
-  return { spec, extracted, loaded, rows: out };
+  return { spec, extractTarget, extracted, loaded, rows: out };
 }
